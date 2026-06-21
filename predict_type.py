@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SBTI 结果预测与反推工具（基于 main.js 计分逻辑复刻）。"""
+"""SBTI 结果预测与反推工具（基于项目计分逻辑）。"""
 
 from __future__ import annotations
 
@@ -225,4 +225,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

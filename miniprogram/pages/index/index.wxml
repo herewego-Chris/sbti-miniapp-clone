@@ -7,6 +7,57 @@
         <button class="btn-primary" bindtap="onStart">开始测试</button>
       </view>
     </view>
+    <view class="data-panel">
+      <view class="data-panel-head">
+        <view>
+          <view class="panel-title">数据库记录</view>
+          <view class="panel-sub">{{storageTip}}</view>
+        </view>
+        <view class="status-pill {{backendStatusClass}}">{{backendStatusText}}</view>
+      </view>
+
+      <view class="stats-row">
+        <view class="stat-card">
+          <view class="stat-value">{{totalSaved}}</view>
+          <view class="stat-label">已保存</view>
+        </view>
+        <view class="stat-card">
+          <view class="stat-value">{{pendingCount}}</view>
+          <view class="stat-label">待同步</view>
+        </view>
+      </view>
+
+      <view wx:if="{{topTypes.length}}" class="top-type-list">
+        <block wx:for="{{topTypes}}" wx:key="resultCode" wx:for-item="type">
+          <view class="top-type-item">
+            <text class="rank">#{{type.rank}}</text>
+            <text class="top-type-name">{{type.resultName}}</text>
+            <text class="top-type-count">{{type.count}}次</text>
+          </view>
+        </block>
+      </view>
+
+      <view class="history-list">
+        <view class="history-title">最近记录</view>
+        <block wx:if="{{historyList.length}}">
+          <block wx:for="{{historyList}}" wx:key="id" wx:for-item="item">
+            <view class="history-item">
+              <view>
+                <view class="history-name">{{item.resultName}}</view>
+                <view class="history-meta">{{item.createdAtText}}</view>
+              </view>
+              <view class="history-badge">{{item.resultCode}}</view>
+            </view>
+          </block>
+        </block>
+        <view wx:else class="empty-history">暂无记录</view>
+      </view>
+
+      <view class="btn-row data-actions">
+        <button class="btn-secondary small-btn" bindtap="onRefreshDashboard">刷新</button>
+        <button wx:if="{{pendingCount}}" class="btn-primary small-btn" bindtap="onSyncPending">同步暂存</button>
+      </view>
+    </view>
   </view>
 
   <view wx:if="{{screen === 'test'}}" class="card">
@@ -88,6 +139,17 @@
     <view class="note-box">
       <view class="section-title">友情提示</view>
       <view class="paragraph">{{funNote}}</view>
+    </view>
+
+    <view class="storage-box" wx:if="{{!sharedView}}">
+      <view class="storage-head">
+        <view class="section-title">数据库记录</view>
+        <view class="status-pill {{backendStatusClass}}">{{backendStatusText}}</view>
+      </view>
+      <view class="paragraph">{{saveTip}}</view>
+      <view wx:if="{{pendingCount}}" class="btn-row storage-actions">
+        <button class="btn-primary small-btn" bindtap="onSyncPending">同步暂存</button>
+      </view>
     </view>
 
     <view class="btn-row result-actions">

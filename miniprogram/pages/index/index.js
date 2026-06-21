@@ -10,6 +10,7 @@
   questions,
 } = require('../../utils/sbti-logic');
 const TYPE_IMAGES = require('../../utils/type-images');
+const api = require('../../utils/api');
 
 const OPTION_CODES = ['A', 'B', 'C', 'D'];
 const POSTER_CANVAS_ID = 'resultPosterCanvas';
@@ -19,6 +20,7 @@ const MIN_POSTER_HEIGHT = 1420;
 const PAGE_PADDING = 58;
 const CONTENT_WIDTH = POSTER_WIDTH - PAGE_PADDING * 2;
 const MINI_CODE_IMAGE = '/assets/mini/mini-code.jpg';
+const PENDING_RESULTS_KEY = 'sbti_pending_results';
 
 function drawRoundRect(ctx, x, y, width, height, radius) {
   const r = Math.min(radius, width / 2, height / 2);
@@ -73,6 +75,37 @@ function truncateLines(lines, maxLines) {
   return shortLines;
 }
 
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+function formatDateText(value) {
+  if (!value) return '未知时间';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function readPendingResults() {
+  try {
+    const items = wx.getStorageSync(PENDING_RESULTS_KEY);
+    return Array.isArray(items) ? items : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function writePendingResults(items) {
+  wx.setStorageSync(PENDING_RESULTS_KEY, items);
+}
+
+function normalizeHistoryItem(item) {
+  return {
+    ...item,
+    createdAtText: formatDateText(item.createdAt),
+  };
+}
+
 Page({
   data: {
     screen: 'intro',
@@ -97,6 +130,14 @@ Page({
     secondaryTypeName: '',
     sharePosterPath: '',
     saveTip: '',
+
+    backendStatusText: '正在连接数据库...',
+    backendStatusClass: 'checking',
+    storageTip: '正在读取历史记录...',
+    totalSaved: 0,
+    topTypes: [],
+    historyList: [],
+    pendingCount: 0,
   },
 
   onLoad(options) {
@@ -104,11 +145,14 @@ Page({
     this.answers = {};
     this.shuffledQuestions = [];
     this.posterPromise = null;
+    this.lastResultPayload = null;
 
     if (options && options.shared === '1' && options.code) {
       const code = decodeURIComponent(options.code);
       this.showSharedResult(code);
     }
+    this.refreshPendingCount();
+    this.loadDashboard();
   },
 
   onShareAppMessage() {
@@ -139,6 +183,7 @@ Page({
       sharePosterPath: '',
       saveTip: '',
     });
+    this.loadDashboard();
   },
 
   onSubmit() {
@@ -175,6 +220,8 @@ Page({
       sharePosterPath: '',
       saveTip: '',
     });
+    this.lastResultPayload = this.buildResultPayload(result, type, dimList);
+    this.persistResult(this.lastResultPayload);
     this.warmupSharePoster();
   },
 
@@ -189,6 +236,52 @@ Page({
       sharePosterPath: '',
       saveTip: '',
     });
+    this.loadDashboard();
+  },
+
+  onRefreshDashboard() {
+    this.loadDashboard();
+  },
+
+  async onSyncPending() {
+    const pending = readPendingResults();
+    if (!pending.length) {
+      this.setData({ storageTip: '没有待同步记录。', pendingCount: 0 });
+      return;
+    }
+
+    this.setData({
+      backendStatusText: '正在同步...',
+      backendStatusClass: 'checking',
+      storageTip: `正在同步 ${pending.length} 条本地暂存记录...`,
+    });
+
+    const failed = [];
+    for (let i = 0; i < pending.length; i += 1) {
+      try {
+        await api.saveResult(pending[i]);
+      } catch (err) {
+        failed.push(pending[i]);
+      }
+    }
+
+    writePendingResults(failed);
+    this.refreshPendingCount();
+    if (failed.length) {
+      this.setData({
+        backendStatusText: '后端离线',
+        backendStatusClass: 'offline',
+        storageTip: `仍有 ${failed.length} 条记录未同步，请确认后端服务已启动。`,
+      });
+      return;
+    }
+
+    this.setData({
+      backendStatusText: '数据库已连接',
+      backendStatusClass: 'online',
+      storageTip: '本地暂存记录已同步到 SQLite 数据库。',
+    });
+    this.loadDashboard();
   },
 
   async onSaveResultImage() {
@@ -296,6 +389,107 @@ Page({
         ? '都做完了。现在可以把你的电子灵魂交给结果页审判。'
         : '全选完才会放行。世界已经够乱了，起码把题做完整。',
     });
+  },
+
+  buildResultPayload(result, type, dimList) {
+    const secondaryTypeName = result.secondaryType
+      ? `${result.secondaryType.code}（${result.secondaryType.cn}）`
+      : '';
+
+    return {
+      nickname: '游客',
+      resultCode: type.code,
+      resultName: `${type.code}（${type.cn}）`,
+      matchBadge: result.badge,
+      modeKicker: result.modeKicker,
+      secondaryTypeName,
+      dimensions: dimList,
+      answers: { ...this.answers },
+      clientInfo: 'WeChat Mini Program',
+    };
+  },
+
+  async persistResult(payload) {
+    this.setData({
+      backendStatusText: '正在保存...',
+      backendStatusClass: 'checking',
+      saveTip: '正在写入后端 SQLite 数据库...',
+    });
+
+    try {
+      const res = await api.saveResult(payload);
+      this.setData({
+        backendStatusText: '数据库已连接',
+        backendStatusClass: 'online',
+        saveTip: `结果已保存到数据库，记录编号 #${res.id}。`,
+      });
+      this.loadDashboard();
+    } catch (err) {
+      this.cachePendingResult(payload);
+      this.setData({
+        backendStatusText: '后端离线',
+        backendStatusClass: 'offline',
+        saveTip: '后端暂时不可用，结果已暂存在本机，启动后端后可同步。',
+      });
+    }
+  },
+
+  cachePendingResult(payload) {
+    const pending = readPendingResults();
+    pending.unshift({
+      ...payload,
+      cachedAt: new Date().toISOString(),
+    });
+    writePendingResults(pending.slice(0, 30));
+    this.refreshPendingCount();
+  },
+
+  refreshPendingCount() {
+    this.setData({ pendingCount: readPendingResults().length });
+  },
+
+  async loadDashboard() {
+    this.refreshPendingCount();
+    this.setData({
+      backendStatusText: '正在连接数据库...',
+      backendStatusClass: 'checking',
+      storageTip: '正在读取历史记录...',
+    });
+
+    try {
+      const [, statsRes, resultsRes] = await Promise.all([
+        api.checkHealth(),
+        api.fetchStats(),
+        api.fetchResults(6),
+      ]);
+      const stats = statsRes.stats || {};
+      const total = Number(stats.total || 0);
+      const topTypes = (stats.topTypes || []).map((item, index) => ({
+        ...item,
+        rank: index + 1,
+      }));
+      const historyList = (resultsRes.items || []).map(normalizeHistoryItem);
+
+      this.setData({
+        backendStatusText: '数据库已连接',
+        backendStatusClass: 'online',
+        storageTip: total
+          ? `SQLite 已保存 ${total} 条测评记录。`
+          : '数据库已连接，暂无测评记录。',
+        totalSaved: total,
+        topTypes,
+        historyList,
+      });
+    } catch (err) {
+      this.setData({
+        backendStatusText: '后端离线',
+        backendStatusClass: 'offline',
+        storageTip: '未连接到后端，测评结果将先暂存在本机。',
+        totalSaved: 0,
+        topTypes: [],
+        historyList: [],
+      });
+    }
   },
 
   showSharedResult(code) {
